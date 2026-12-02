@@ -68,7 +68,7 @@ typedef struct
 #define PADDLE_HEIGHT 5
 #define BALL_SIZE 10 // its a square so height = width = size
 
-#define BALL_INIT_POSITION ((Position) {.x = Display_width() / 2 - BALL_SIZE / 2, .y = Display_height() / 2 - BALL_SIZE / 2})
+#define BALL_INIT_POSITION ((Position) {.x = Display_width() / 2 - BALL_SIZE / 2, .y = Display_height() / 2 - BALL_SIZE / 2}) // What does this mean?
 #define PADDLE_INIT_POSITION (Display_width() / 2 - PADDLE_WIDTH / 2)
 
 #define NUM_LEVELS 2
@@ -81,7 +81,7 @@ volatile uint32_t adc_val = 0;
 
 uint8_t get_button_input(void)
 {
-    uint8_t r = 0;
+    uint8_t r = 0;                                              // telling STM to read inputs at and what each input would mean 
     if (GREEN_BUTTON_PORT->IDR & GREEN_BUTTON_INPUT)
     {
         r |= GREEN_FLAG;
@@ -144,7 +144,7 @@ void game_init(void)
     YELLOW_BUTTON_PORT->PUPDR |= YELLOW_BUTTON_PUPD_1;
 }
 
-Vector* init_level_one(void)
+Vector* init_level_one(void)                                            // memory allocation for space in program but I don't understand each line in loop;
 {
     Vector* r = malloc(sizeof(Vector) * 16);
     if (r != NULL)
@@ -164,7 +164,7 @@ Vector* init_level_one(void)
 Vector* init_level_two(void)
 {
     Vector* r = malloc(sizeof(Vector) * 12);
-    if (r != NULL)
+    if (r != NULL)  // is this suposed to be r !== NULL?
     {
         for (int i = 0; i < 6; i++)
         {
@@ -217,8 +217,8 @@ uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(void))
     print_level_select(current_selection);
     while (1)
     {
-        uint8_t button_state = get_button_input();
-        if (button_state & YELLOW_FLAG)
+        uint8_t button_state = get_button_input();                  //buttonsate = get_button_input? why is get button needed?
+        if (button_state & YELLOW_FLAG)                             
         {
             switch (current_selection)
             {
@@ -236,39 +236,39 @@ uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(void))
         }
         else if (button_state & BLUE_FLAG)
         {
-            if (current_selection < NUM_LEVELS - 1)
+            if (current_selection < NUM_LEVELS - 1) // let's say there's 5 levels; if on lvl 4 or lower 
             {
-                current_selection++;
-                print_home(current_selection);
+                current_selection++;                 // auto increase level after pressing blue flag  
+                print_home(current_selection);       // print current level 
             }
         }
-        else if (button_state & RED_FLAG)
+        else if (button_state & RED_FLAG)           
         {
             if (current_selection > 0)
             {
-                current_selection--;
+                current_selection--;                // unary operator; decreases level if selecting red button pressed
                 print_home(current_selection);
             }
         }
         else if (button_state & GREEN_FLAG)
         {
-            return button_state;
+            return button_state;                //this button does nothing?
         }
-        last_button_state = button_state;
+        last_button_state = button_state;       // why is this statement needed?
     }
 }
 
 #define SELECTION_LEVEL_SELECT 0
 #define SELECTION_DIFFICULTY_SELECT 1
 #define SELECTION_PLAY 2
-#define NUM_SELECTIONS 3
+#define NUM_SELECTIONS 3                // each button prompts a diff.f eature of the game to mod
 
-void print_home(uint8_t current_selection)
+void print_home(uint8_t current_selection)   // what does this mean?
 {
     Display_fillScreen(ST7735_BLACK);
-    Display_setCursor(0, 0);
-    Display_print("Brick Breaker");
-    Display_setCursor(0,1);
+    Display_setCursor(0, 0);                                    
+    Display_print("Brick Breaker");                     
+    Display_setCursor(0,1);                         // one of the buttons responsible for correspinting dispaly print
     Display_print("Select Level");
     Display_setCursor(0,2);
     Display_print("Select Difficulty");
@@ -301,7 +301,7 @@ void game_execute(void)
 {
     uint8_t last_button_state = 0;
     uint8_t current_selection = 0;
-    Vector* (*level_init)(void) = init_level_one;
+    Vector* (*level_init)(void) = init_level_one;      // what does this mean?
     uint8_t difficulty = 0xFF / 2;
     print_home(current_selection);
     while (1)
@@ -309,7 +309,7 @@ void game_execute(void)
         uint8_t button_state = get_button_input();
         if (button_state != last_button_state)
         {
-            if (button_state & YELLOW_FLAG)
+            if (button_state & YELLOW_FLAG)    // not sure if I fully undertand this statement is this sayign that the lellow button can handle all cases nested
             {
                 switch (current_selection)
                 {
@@ -332,7 +332,7 @@ void game_execute(void)
             }
             else if (button_state & BLUE_FLAG)
             {
-                if (current_selection < NUM_SELECTIONS - 1)
+                if (current_selection < NUM_SELECTIONS - 1)   // *what is num slections?
                 {
                     current_selection++;
                     print_home(current_selection);
