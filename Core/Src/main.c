@@ -209,7 +209,7 @@ int main(void)
 
   while (1)    // Forever loop of the stop watch
   {
-    game_execute(&hrng, &buzzer1);
+    game_execute();
 
 /*
     uint32_t buttons = TFTShield18_readButtons();   // pressed = 0
