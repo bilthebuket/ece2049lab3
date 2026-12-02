@@ -61,12 +61,6 @@ typedef struct
 #define TIMER_PSC 31
 #define TIMER_ARR 999
 
-#define STATE_HOME 0
-#define STATE_LEVEL_SELECT 1
-#define STATE_DIFFICULTY_SELECT 2
-#define STATE_GAME_OVER 3
-#define STATE_GAMEPLAY 4
-
 // all of these are in pixels
 #define BRICK_WIDTH 25
 #define BRICK_HEIGHT 10
@@ -77,16 +71,13 @@ typedef struct
 #define BALL_INIT_POSITION ((Position) {.x = Display_width() / 2 - BALL_SIZE / 2, .y = Display_height() / 2 - BALL_SIZE / 2})
 #define PADDLE_INIT_POSITION (Display_width() / 2 - PADDLE_WIDTH / 2)
 
+#define NUM_LEVELS 2
+
 // all of these are in ms
 #define TIMER_PERIOD 1
 volatile uint32_t game_clock = 0;
 
 volatile uint32_t adc_val = 0;
-Vector* bricks;
-Vector ball_position;
-Vector ball_velocity;
-uint32_t paddle_position;
-uint8_t level = 1;
 
 uint8_t get_button_input(void)
 {
@@ -137,11 +128,6 @@ void TIM2_IRQHandler(void)
     game_clock++;
 }
 
-void setup_level(void)
-{
-
-}
-
 void game_init(void)
 {
     BLUE_BUTTON_PORT->MODER &= ~BLUE_BUTTON_MODE;
@@ -158,6 +144,214 @@ void game_init(void)
     YELLOW_BUTTON_PORT->PUPDR |= YELLOW_BUTTON_PUPD_1;
 }
 
+Vector* init_level_one(void)
+{
+    Vector* r = malloc(sizeof(Vector) * 16);
+    if (r != NULL)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            for (int j = 0; j < 4; j++)
+            {
+                r[i * 4 + j].x = Display_width() / 2 + ((j - 2) * BRICK_WIDTH);
+                r[i * 4 + j].y = i * BRICK_HEIGHT;
+            }
+        }
+    }
+    return r;
+}
+
+Vector* init_level_two(void)
+{
+    Vector* r = malloc(sizeof(Vector) * 12);
+    if (r != NULL)
+    {
+        for (int i = 0; i < 6; i++)
+        {
+            r[i].x = Display_width() / 2 + ((j - 3) * BRICK_WIDTH);
+            r[i].y = 0;
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            r[i].x = Display_width() / 2 + ((j - 2) * BRICK_WIDTH);
+            r[i].y = BRICK_HEIGHT;
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            r[i].x = Display_width() / 2 + ((j - 1) * BRICK_WIDTH);
+            r[i].y = BRICK_HEIGHT * 2;
+        }
+    }
+    return r;
+}
+
+void print_level_select(uint8_t current_selection)
+{
+    Display_fillScreen(ST7735_BLACK);
+    Display_setCursor(0, 0);
+    Display_print("Select Level");
+    Display_setCursor(0,1);
+    Display_print("Level One");
+    Display_setCursor(0,2);
+    Display_print("Level Two");
+    switch (current_selection)
+    {
+        case 1:
+        {
+            Display_setCursor(0,1);
+            Display_print("Level One <-");
+            break;
+        }
+        case 2:
+        {
+            Display_setCursor(0,2);
+            Display_print("Level Two <-");
+            break;
+        }
+    }
+}
+
+uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(void))
+{
+    uint8_t current_selection = 1;
+    print_level_select(current_selection);
+    while (1)
+    {
+        uint8_t button_state = get_button_input();
+        if (button_state & YELLOW_FLAG)
+        {
+            switch (current_selection)
+            {
+                case 1:
+                {
+                    *level_init = init_level_one;
+                    break;
+                }
+                case 2:
+                {
+                    *level_init = init_level_two;
+                    break;
+                }
+            }
+        }
+        else if (button_state & BLUE_FLAG)
+        {
+            if (current_selection < NUM_LEVELS - 1)
+            {
+                current_selection++;
+                print_home(current_selection);
+            }
+        }
+        else if (button_state & RED_FLAG)
+        {
+            if (current_selection > 0)
+            {
+                current_selection--;
+                print_home(current_selection);
+            }
+        }
+        else if (button_state & GREEN_FLAG)
+        {
+            return button_state;
+        }
+        last_button_state = button_state;
+    }
+}
+
+#define SELECTION_LEVEL_SELECT 0
+#define SELECTION_DIFFICULTY_SELECT 1
+#define SELECTION_PLAY 2
+#define NUM_SELECTIONS 3
+
+void print_home(uint8_t current_selection)
+{
+    Display_fillScreen(ST7735_BLACK);
+    Display_setCursor(0, 0);
+    Display_print("Brick Breaker");
+    Display_setCursor(0,1);
+    Display_print("Select Level");
+    Display_setCursor(0,2);
+    Display_print("Select Difficulty");
+    Display_setCursor(0,3);
+    Display_print("Play");
+    switch (current_selection)
+    {
+        case SELECTION_LEVEL_SELECT:
+        {
+            Display_setCursor(0,1);
+            Display_print("Select Level <-");
+            break;
+        }
+        case SELECTION_DIFFICULTY_SELECT:
+        {
+            Display_setCursor(0,2);
+            Display_print("Select Difficulty <-");
+            break;
+        }
+        case SELECTION_PLAY:
+        {
+            Display_setCursor(0,3);
+            Display_print("Play <-");
+            break;
+        }
+    }
+}
+
 void game_execute(void)
 {
+    uint8_t last_button_state = 0;
+    uint8_t current_selection = 0;
+    Vector* (*level_init)(void) = init_level_one;
+    uint8_t difficulty = 0xFF / 2;
+    print_home(current_selection);
+    while (1)
+    {
+        uint8_t button_state = get_button_input();
+        if (button_state != last_button_state)
+        {
+            if (button_state & YELLOW_FLAG)
+            {
+                switch (current_selection)
+                {
+                    case SELECTION_LEVEL_SELECT:
+                    {
+                        last_button_state = do_level_select(button_state, &level_init);
+                        break;
+                    }
+                    case SELECTION_DIFFICULTY_SELECT:
+                    {
+                        last_button_state = do_difficulty_select(button_state, &difficulty);
+                        break;
+                    }
+                    case SELECTION_PLAY:
+                    {
+                        last_button_state = do_play(button_state, level_init, difficulty);
+                        break;
+                    }
+                }
+            }
+            else if (button_state & BLUE_FLAG)
+            {
+                if (current_selection < NUM_SELECTIONS - 1)
+                {
+                    current_selection++;
+                    print_home(current_selection);
+                }
+                last_button_state = button_state;
+            }
+            else if (button_state & RED_FLAG)
+            {
+                if (current_selection > 0)
+                {
+                    current_selection--;
+                    print_home(current_selection);
+                }
+                last_button_state = button_state;
+            }
+        }
+        else
+        {
+            last_button_state = button_state;
+        }
+    }
 }
