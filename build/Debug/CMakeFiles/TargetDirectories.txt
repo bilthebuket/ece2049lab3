@@ -1,0 +1,6 @@
+/home/philmagil/code/c/ece2049/lab2/build/Debug/CMakeFiles/ece2049-starter-code.dir
+/home/philmagil/code/c/ece2049/lab2/build/Debug/CMakeFiles/edit_cache.dir
+/home/philmagil/code/c/ece2049/lab2/build/Debug/CMakeFiles/rebuild_cache.dir
+/home/philmagil/code/c/ece2049/lab2/build/Debug/cmake/stm32cubemx/CMakeFiles/STM32_Drivers.dir
+/home/philmagil/code/c/ece2049/lab2/build/Debug/cmake/stm32cubemx/CMakeFiles/edit_cache.dir
+/home/philmagil/code/c/ece2049/lab2/build/Debug/cmake/stm32cubemx/CMakeFiles/rebuild_cache.dir

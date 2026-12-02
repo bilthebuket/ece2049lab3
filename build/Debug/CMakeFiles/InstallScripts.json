@@ -1,0 +1,8 @@
+{
+	"InstallScripts" : 
+	[
+		"/home/philmagil/code/c/ece2049/lab2/build/Debug/cmake_install.cmake",
+		"/home/philmagil/code/c/ece2049/lab2/build/Debug/cmake/stm32cubemx/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
