@@ -2,11 +2,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <string.h>
 #include "Adafruit_ST7735_Macros.h"
 #include "stm32h5xx.h"
 #include "Adafruit_ST7735_API.h"
 #include "Adafruit_TFTShield18_API.h"
-#include "stm32h5xx_hal_rng.h"
+#include "stm32h5xx_ll_bus.h"
+#include "stm32h5xx_ll_gpio.h"
+#include "stm32h5xx_ll_adc.h"
+#include "stm32h5xx_ll_rcc.h"
 #include "buzzer.h"
 #include "game.h"
 
@@ -21,6 +25,88 @@ typedef struct
 #define BLUE_FLAG (1 << 1)
 #define RED_FLAG (1 << 2)
 #define YELLOW_FLAG (1 << 3)
+
+#define POTENTIOMETER_PORT GPIOA
+#define POTENTIOMETER_PIN GPIO_PIN_6
+#define POTENTIOMETER_CHANNEL ADC_CHANNEL_3
+
+extern ADC_HandleTypeDef hadc1;
+bool adc1_init(void)
+{
+    RCC_PeriphCLKInitTypeDef PeriphClkInit = {0};
+    PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_ADCDAC;
+    PeriphClkInit.AdcDacClockSelection = RCC_ADCDACCLKSOURCE_SYSCLK;
+    if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
+    {
+        return false;
+    }
+
+    ADC_ChannelConfTypeDef sConfig = {0};
+
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Pin = POTENTIOMETER_PIN;
+    GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(POTENTIOMETER_PORT, &GPIO_InitStruct);
+
+
+    __HAL_RCC_ADC12_CLK_ENABLE();
+    hadc1.Instance = ADC1;
+    hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV1;
+    hadc1.Init.Resolution = ADC_RESOLUTION_12B;
+    hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    hadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;
+    hadc1.Init.NbrOfConversion = 1;
+    hadc1.Init.ContinuousConvMode = DISABLE;
+    hadc1.Init.DiscontinuousConvMode = DISABLE;
+    hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    hadc1.Init.DMAContinuousRequests = DISABLE;
+    hadc1.Init.OversamplingMode = DISABLE;
+    if (HAL_ADC_Init(&hadc1) != HAL_OK)
+    {
+        return false;
+    }
+
+    sConfig.Channel = POTENTIOMETER_CHANNEL;
+    sConfig.Rank = ADC_REGULAR_RANK_1;
+    sConfig.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;
+    sConfig.SingleDiff = ADC_SINGLE_ENDED;
+    sConfig.OffsetNumber = ADC_OFFSET_NONE;
+    sConfig.Offset = 0;
+    if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+    {
+        return false;
+    }
+}
+
+uint32_t adc_read(void)
+{
+    uint32_t adc_value = 0;
+
+    if (HAL_ADC_Start(&hadc1) != HAL_OK)
+    {
+        return 0;
+    }
+
+    /* Wait for conversion */
+    if (HAL_ADC_PollForConversion(&hadc1, 100) == HAL_OK)
+    {
+        adc_value = HAL_ADC_GetValue(&hadc1);
+    }
+    else
+    {
+        return 0;
+    }
+
+    if (HAL_ADC_Stop(&hadc1) != HAL_OK)
+    {
+        return 0;
+    }
+
+    return adc_value;
+}
 
 #define GREEN_BUTTON_PORT GPIOA
 #define GREEN_BUTTON_MODE GPIO_MODER_MODE6
@@ -127,7 +213,7 @@ void TIM2_IRQHandler(void)
     game_clock++;
 }
 
-void game_init(void)
+bool game_init(void)
 {
     BLUE_BUTTON_PORT->MODER &= ~BLUE_BUTTON_MODE;
     BLUE_BUTTON_PORT->PUPDR &= ~BLUE_BUTTON_PUPD;
@@ -141,6 +227,7 @@ void game_init(void)
     YELLOW_BUTTON_PORT->MODER &= ~YELLOW_BUTTON_MODE;
     YELLOW_BUTTON_PORT->PUPDR &= ~YELLOW_BUTTON_PUPD;
     YELLOW_BUTTON_PORT->PUPDR |= YELLOW_BUTTON_PUPD_1;
+    return adc1_init();
 }
 
 uint8_t do_difficulty_select(uint8_t last_button_state, uint8_t* difficulty)
@@ -430,6 +517,19 @@ void print_home(uint8_t current_selection)
 
 void game_execute(void)
 {
+    uint32_t last_adc = 0;
+    while (1)
+    {
+        uint32_t this_adc = adc_read();
+        if (this_adc != last_adc)
+        {
+            Display_fillScreen(ST7735_BLACK);
+            Display_setCursor(0,0);
+            char buf[100];
+            sprintf(buf, "%d", this_adc);
+            Display_print(buf);
+        }
+    }
     uint8_t last_button_state = 0;
     uint8_t current_selection = 0;
     Vector* (*level_init)(uint32_t*) = init_level_one;
