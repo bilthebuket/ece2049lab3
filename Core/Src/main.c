@@ -205,7 +205,7 @@ int main(void)
 
 //  displayTime(0);
 
-  game_init();
+  game_init(&hrng);
 
   while (1)    // Forever loop of the stop watch
   {

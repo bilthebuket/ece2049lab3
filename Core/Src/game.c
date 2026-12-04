@@ -3,15 +3,14 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include <math.h>
 #include "Adafruit_ST7735_Macros.h"
 #include "stm32h5xx.h"
 #include "Adafruit_ST7735_API.h"
 #include "Adafruit_TFTShield18_API.h"
-#include "stm32h5xx_ll_bus.h"
-#include "stm32h5xx_ll_gpio.h"
-#include "stm32h5xx_ll_adc.h"
-#include "stm32h5xx_ll_rcc.h"
-#include "buzzer.h"
+#include "stm32h5xx_hal_adc.h"
+#include "stm32h5xx_hal_rcc.h"
+#include "stm32h5xx_hal_rng.h"
 #include "game.h"
 
 typedef struct
@@ -27,10 +26,11 @@ typedef struct
 #define YELLOW_FLAG (1 << 3)
 
 #define POTENTIOMETER_PORT GPIOA
-#define POTENTIOMETER_PIN GPIO_PIN_6
-#define POTENTIOMETER_CHANNEL ADC_CHANNEL_3
+#define POTENTIOMETER_PIN GPIO_PIN_0
+#define POTENTIOMETER_CHANNEL ADC_CHANNEL_0
+#define ADC_NUM_CODES 4096
 
-extern ADC_HandleTypeDef hadc1;
+ADC_HandleTypeDef hadc1;
 bool adc1_init(void)
 {
     RCC_PeriphCLKInitTypeDef PeriphClkInit = {0};
@@ -50,7 +50,7 @@ bool adc1_init(void)
     HAL_GPIO_Init(POTENTIOMETER_PORT, &GPIO_InitStruct);
 
 
-    __HAL_RCC_ADC12_CLK_ENABLE();
+    __HAL_RCC_ADC_CLK_ENABLE();
     hadc1.Instance = ADC1;
     hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV1;
     hadc1.Init.Resolution = ADC_RESOLUTION_12B;
@@ -68,10 +68,14 @@ bool adc1_init(void)
     {
         return false;
     }
+    if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED) != HAL_OK)
+    {
+        return false;
+    }
 
     sConfig.Channel = POTENTIOMETER_CHANNEL;
     sConfig.Rank = ADC_REGULAR_RANK_1;
-    sConfig.SamplingTime = ADC_SAMPLETIME_64CYCLES_5;
+    sConfig.SamplingTime = ADC_SAMPLETIME_47CYCLES_5;
     sConfig.SingleDiff = ADC_SINGLE_ENDED;
     sConfig.OffsetNumber = ADC_OFFSET_NONE;
     sConfig.Offset = 0;
@@ -79,6 +83,8 @@ bool adc1_init(void)
     {
         return false;
     }
+
+    return true;
 }
 
 uint32_t adc_read(void)
@@ -144,6 +150,33 @@ uint32_t adc_read(void)
 #define YELLOW_BUTTON_PUPD_1 GPIO_PUPDR_PUPD6_1
 #define YELLOW_BUTTON_INPUT GPIO_IDR_ID6
 
+#define BLUE_LED_PORT GPIOC
+#define BLUE_LED_MODE GPIO_MODER_MODE10
+#define BLUE_LED_PUPD GPIO_PUPDR_PUPD10
+#define BLUE_LED_MODE_0 GPIO_MODER_MODE10_0
+#define BLUE_LED_MODE_1 GPIO_MODER_MODE10_1
+#define BLUE_LED_PUPD_0 GPIO_PUPDR_PUPD10_0
+#define BLUE_LED_PUPD_1 GPIO_PUPDR_PUPD10_1
+#define BLUE_LED_OUTPUT GPIO_ODR_OD10
+
+#define RED_LED_PORT GPIOC
+#define RED_LED_MODE GPIO_MODER_MODE12
+#define RED_LED_PUPD GPIO_PUPDR_PUPD12
+#define RED_LED_MODE_0 GPIO_MODER_MODE12_0
+#define RED_LED_MODE_1 GPIO_MODER_MODE12_1
+#define RED_LED_PUPD_0 GPIO_PUPDR_PUPD12_0
+#define RED_LED_PUPD_1 GPIO_PUPDR_PUPD12_1
+#define RED_LED_OUTPUT GPIO_ODR_OD12
+
+#define YELLOW_LED_PORT GPIOD
+#define YELLOW_LED_MODE GPIO_MODER_MODE2
+#define YELLOW_LED_PUPD GPIO_PUPDR_PUPD2
+#define YELLOW_LED_MODE_0 GPIO_MODER_MODE2_0
+#define YELLOW_LED_MODE_1 GPIO_MODER_MODE2_1
+#define YELLOW_LED_PUPD_0 GPIO_PUPDR_PUPD2_0
+#define YELLOW_LED_PUPD_1 GPIO_PUPDR_PUPD2_1
+#define YELLOW_LED_OUTPUT GPIO_ODR_OD2
+
 #define TIMER_PSC 31
 #define TIMER_ARR 999
 
@@ -163,6 +196,7 @@ uint32_t adc_read(void)
 volatile uint32_t game_clock = 0;
 
 volatile uint32_t adc_val = 0;
+RNG_HandleTypeDef* hnrg_ptr;
 
 uint8_t get_button_input(void)
 {
@@ -213,8 +247,30 @@ void TIM2_IRQHandler(void)
     game_clock++;
 }
 
-bool game_init(void)
+void update_leds(uint8_t lives)
 {
+    BLUE_LED_PORT->ODR &= ~BLUE_LED_OUTPUT;
+    RED_LED_PORT->ODR &= ~RED_LED_OUTPUT;
+    YELLOW_LED_PORT->ODR &= ~YELLOW_LED_OUTPUT;
+
+    if (lives > 0)
+    {
+        BLUE_LED_PORT->ODR |= BLUE_LED_OUTPUT;
+    }
+    if (lives > 1)
+    {
+        RED_LED_PORT->ODR |= RED_LED_OUTPUT;
+    }
+    if (lives > 2)
+    {
+        YELLOW_LED_PORT->ODR |= YELLOW_LED_OUTPUT;
+    }
+}
+
+bool game_init(RNG_HandleTypeDef* hnrg_ptr_val)
+{
+    hnrg_ptr = hnrg_ptr_val;
+
     BLUE_BUTTON_PORT->MODER &= ~BLUE_BUTTON_MODE;
     BLUE_BUTTON_PORT->PUPDR &= ~BLUE_BUTTON_PUPD;
     BLUE_BUTTON_PORT->PUPDR |= BLUE_BUTTON_PUPD_1;
@@ -227,6 +283,16 @@ bool game_init(void)
     YELLOW_BUTTON_PORT->MODER &= ~YELLOW_BUTTON_MODE;
     YELLOW_BUTTON_PORT->PUPDR &= ~YELLOW_BUTTON_PUPD;
     YELLOW_BUTTON_PORT->PUPDR |= YELLOW_BUTTON_PUPD_1;
+
+    BLUE_LED_PORT->MODER &= ~BLUE_LED_MODE;
+    BLUE_LED_PORT->MODER |= BLUE_LED_MODE_0;
+    RED_LED_PORT->MODER &= ~RED_LED_MODE;
+    RED_LED_PORT->MODER |= RED_LED_MODE_0;
+    YELLOW_LED_PORT->MODER &= ~YELLOW_LED_MODE;
+    YELLOW_LED_PORT->MODER |= YELLOW_LED_MODE_0;
+
+    update_leds(0);
+
     return adc1_init();
 }
 
@@ -266,13 +332,13 @@ Vector* init_level_two(uint32_t* num_bricks)
         }
         for (int i = 0; i < 4; i++)
         {
-            r[i].x = Display_width() / 2 + ((i - 2) * BRICK_WIDTH);
-            r[i].y = BRICK_HEIGHT;
+            r[i + 6].x = Display_width() / 2 + ((i - 2) * BRICK_WIDTH);
+            r[i + 6].y = BRICK_HEIGHT;
         }
         for (int i = 0; i < 2; i++)
         {
-            r[i].x = Display_width() / 2 + ((i - 1) * BRICK_WIDTH);
-            r[i].y = BRICK_HEIGHT * 2;
+            r[i + 10].x = Display_width() / 2 + ((i - 1) * BRICK_WIDTH);
+            r[i + 10].y = BRICK_HEIGHT * 2;
         }
     }
     return r;
@@ -295,7 +361,7 @@ void print_level_select(uint8_t current_selection)
     }
 }
 
-uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(uint32_t*))
+uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(uint32_t*), uint8_t* selected_level)
 {
     uint8_t current_selection = 1;
     print_level_select(current_selection);
@@ -308,11 +374,13 @@ uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(uint32
             {
                 case 1:
                 {
+                    *selected_level = 1;
                     *level_init = init_level_one;
                     break;
                 }
                 case 2:
                 {
+                    *selected_level = 2;
                     *level_init = init_level_two;
                     break;
                 }
@@ -342,7 +410,7 @@ uint8_t do_level_select(uint8_t last_button_state, Vector* (**level_init)(uint32
     }
 }
 
-bool check_collision(Vector ball, Vector object, uint32_t width, uint32_t height, Vector* velocity)
+bool check_collision(Vector ball, Vector object, uint32_t width, uint32_t height)
 {
     uint32_t smaller_height;
     uint32_t smaller_width;
@@ -397,14 +465,29 @@ bool check_collision(Vector ball, Vector object, uint32_t width, uint32_t height
         )
     )
     {
-        (*velocity).x *= -1;
-        (*velocity).y *= -1;
         return true;
     }
     return false;
 }
 
+void ball_velocity_handle_collision(Vector* ball_velocity, uint8_t difficulty)
+{
+    uint32_t rand;
+    HAL_StatusTypeDef status = HAL_RNG_GenerateRandomNumber(hnrg_ptr, &rand);
+    if (status == HAL_OK)
+    {
+        ball_velocity->x = (difficulty + ((int32_t) (rand % 3)) - 1) * (ball_velocity->x / abs(ball_velocity->x)) * -1;
+    }
+    status = HAL_RNG_GenerateRandomNumber(hnrg_ptr, &rand);
+    if (status == HAL_OK)
+    {
+        ball_velocity->y = (difficulty + ((int32_t) (rand % 3)) - 1) * (ball_velocity->y / abs(ball_velocity->y)) * -1;
+    }
+}
+
 #define MS_PER_FRAME 20
+#define MS_PER_BALL_UPDATE 100
+#define NUM_LIVES 3
 
 uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uint8_t difficulty)
 {
@@ -418,6 +501,8 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
     Vector ball_velocity = (Vector) {.x = difficulty, .y = difficulty};
     int32_t paddle_position = Display_width() / 2 - PADDLE_WIDTH / 2;
     uint32_t last_clock = game_clock;
+    uint32_t last_ball_clock = game_clock;
+    uint8_t lives = NUM_LIVES;
     Display_fillScreen(ST7735_BLACK);
     for (uint32_t i = 0; i < num_bricks; i++)
     {
@@ -425,6 +510,7 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
     }
     Display_fillRect(paddle_position, Display_height() - PADDLE_HEIGHT, PADDLE_WIDTH, PADDLE_HEIGHT, ST7735_WHITE);
     Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_WHITE);
+    update_leds(lives);
     start_timer();
     while (1)
     {
@@ -432,49 +518,79 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
         {
             last_clock = game_clock;
 
-            Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_BLACK);
-            ball_position.x += ball_velocity.x;
-            ball_position.y += ball_velocity.y;
-
-            if (ball_position.x < 0 || ball_position.x + BALL_SIZE >= Display_width())
+            uint32_t new_paddle_position = adc_read() / (ADC_NUM_CODES / (Display_width() - PADDLE_WIDTH));
+            if (new_paddle_position != paddle_position)
             {
-                if (ball_position.x < 0)
-                {
-                    ball_position.x = 0;
-                }
-                else
-                {
-                    ball_position.x = Display_width() - BALL_SIZE - 1;
-                }
-                ball_velocity.x *= -1;
-            }
-            if (ball_position.y < 0 || ball_position.y + BALL_SIZE >= Display_height())
-            {
-                if (ball_position.y < 0)
-                {
-                    ball_position.y = 0;
-                }
-                else
-                {
-                    ball_position.y = Display_height() - BALL_SIZE - 1;
-                }
-                ball_velocity.y *= -1;
+                Display_fillRect(paddle_position, Display_height() - PADDLE_HEIGHT, PADDLE_WIDTH, PADDLE_HEIGHT, ST7735_BLACK);
+                paddle_position = new_paddle_position;
+                Display_fillRect(paddle_position, Display_height() - PADDLE_HEIGHT, PADDLE_WIDTH, PADDLE_HEIGHT, ST7735_WHITE);
             }
 
-            for (int i = 0; i < num_bricks; i++)
+            if (last_ball_clock / MS_PER_BALL_UPDATE != last_clock / MS_PER_BALL_UPDATE)
             {
-                if (check_collision(ball_position, bricks[i], BRICK_WIDTH, BRICK_HEIGHT, &ball_velocity))
+                Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_BLACK);
+                ball_position.x += ball_velocity.x;
+                ball_position.y += ball_velocity.y;
+
+                if (ball_position.x < 0 || ball_position.x + BALL_SIZE >= Display_width())
                 {
-                    Display_fillRect(bricks[i].x, bricks[i].y, BRICK_WIDTH, BRICK_HEIGHT, ST7735_BLACK);
-                    for (int j = i; j < num_bricks - 1; j++)
+                    if (ball_position.x < 0)
                     {
-                        bricks[j] = bricks[j + 1];
+                        ball_position.x = 0;
                     }
-                    num_bricks--;
+                    else
+                    {
+                        ball_position.x = Display_width() - BALL_SIZE - 1;
+                    }
+                    ball_velocity.x *= -1;
                 }
+                if (ball_position.y < 0 || ball_position.y + BALL_SIZE >= Display_height())
+                {
+                    if (ball_position.y < 0)
+                    {
+                        ball_position.y = 0;
+                    }
+                    else
+                    {
+                        ball_position.y = Display_height() - BALL_SIZE - 1;
+                        lives--;
+                        update_leds(lives);
+                        if (lives == 0)
+                        {
+                            stop_timer();
+                            return get_button_input();
+                        }
+                    }
+                    ball_velocity.y *= -1;
+                }
+
+                for (int i = 0; i < num_bricks; i++)
+                {
+                    if (check_collision(ball_position, bricks[i], BRICK_WIDTH, BRICK_HEIGHT))
+                    {
+                        Display_fillRect(bricks[i].x, bricks[i].y, BRICK_WIDTH, BRICK_HEIGHT, ST7735_BLACK);
+                        for (int j = i; j < num_bricks - 1; j++)
+                        {
+                            bricks[j] = bricks[j + 1];
+                        }
+                        num_bricks--;
+                        if (num_bricks == 0)
+                        {
+                            stop_timer();
+                            update_leds(0);
+                            return get_button_input();
+                        }
+                        ball_velocity_handle_collision(&ball_velocity, difficulty);
+                    }
+                }
+                if (check_collision(ball_position, (Vector) {.x = paddle_position, .y = Display_height() - PADDLE_HEIGHT}, PADDLE_WIDTH, PADDLE_HEIGHT))
+                {
+                    ball_velocity_handle_collision(&ball_velocity, difficulty);
+                    Display_fillRect(paddle_position, Display_height() - PADDLE_HEIGHT, PADDLE_WIDTH, PADDLE_HEIGHT, ST7735_WHITE);
+                }
+                Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_WHITE);
+                last_ball_clock = last_clock;
             }
-            check_collision(ball_position, (Vector) {.x = paddle_position, .y = Display_height() - PADDLE_HEIGHT}, PADDLE_WIDTH, PADDLE_HEIGHT, &ball_velocity);
-            Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_WHITE);
         }
     }
 }
@@ -484,11 +600,16 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
 #define SELECTION_PLAY 2
 #define NUM_SELECTIONS 3
 
-void print_home(uint8_t current_selection)
+void print_home(uint8_t current_selection, uint8_t level, uint8_t difficulty)
 {
     Display_fillScreen(ST7735_BLACK);
     Display_setCursor(0, 0);
     Display_println("Brick Breaker");
+    char buf[100];
+    sprintf(buf, "Selected Level: %d", level);
+    Display_println(buf);
+    sprintf(buf, "Selected Difficulty: %d", difficulty);
+    Display_println(buf);
     if (current_selection == SELECTION_LEVEL_SELECT)
     {
         Display_println("Select Level <-");
@@ -517,24 +638,12 @@ void print_home(uint8_t current_selection)
 
 void game_execute(void)
 {
-    uint32_t last_adc = 0;
-    while (1)
-    {
-        uint32_t this_adc = adc_read();
-        if (this_adc != last_adc)
-        {
-            Display_fillScreen(ST7735_BLACK);
-            Display_setCursor(0,0);
-            char buf[100];
-            sprintf(buf, "%d", this_adc);
-            Display_print(buf);
-        }
-    }
     uint8_t last_button_state = 0;
     uint8_t current_selection = 0;
+    uint8_t level = 1;
     Vector* (*level_init)(uint32_t*) = init_level_one;
     uint8_t difficulty = 2;
-    print_home(current_selection);
+    print_home(current_selection, level, difficulty);
     while (1)
     {
         uint8_t button_state = get_button_input();
@@ -546,20 +655,20 @@ void game_execute(void)
                 {
                     case SELECTION_LEVEL_SELECT:
                     {
-                        last_button_state = do_level_select(button_state, &level_init);
-                        print_home(current_selection);
+                        last_button_state = do_level_select(button_state, &level_init, &level);
+                        print_home(current_selection, level, difficulty);
                         break;
                     }
                     case SELECTION_DIFFICULTY_SELECT:
                     {
                         last_button_state = do_difficulty_select(button_state, &difficulty);
-                        print_home(current_selection);
+                        print_home(current_selection, level, difficulty);
                         break;
                     }
                     case SELECTION_PLAY:
                     {
                         last_button_state = do_play(button_state, level_init, difficulty);
-                        print_home(current_selection);
+                        print_home(current_selection, level, difficulty);
                         break;
                     }
                 }
@@ -569,7 +678,7 @@ void game_execute(void)
                 if (current_selection < NUM_SELECTIONS - 1)
                 {
                     current_selection++;
-                    print_home(current_selection);
+                    print_home(current_selection, level, difficulty);
                 }
                 last_button_state = button_state;
             }
@@ -578,7 +687,7 @@ void game_execute(void)
                 if (current_selection > 0)
                 {
                     current_selection--;
-                    print_home(current_selection);
+                    print_home(current_selection, level, difficulty);
                 }
                 last_button_state = button_state;
             }
