@@ -191,11 +191,13 @@ uint32_t adc_read(void)
 #define PADDLE_INIT_POSITION (Display_width() / 2 - PADDLE_WIDTH / 2)
 
 #define NUM_LEVELS 2
+#define MAX_DIFFICULTY 0x40
 
 // in ms
 volatile uint32_t game_clock = 0;
 
 volatile uint32_t adc_val = 0;
+volatile bool quit = false;
 RNG_HandleTypeDef* hnrg_ptr;
 
 uint8_t get_button_input(void)
@@ -298,7 +300,40 @@ bool game_init(RNG_HandleTypeDef* hnrg_ptr_val)
 
 uint8_t do_difficulty_select(uint8_t last_button_state, uint8_t* difficulty)
 {
-    return last_button_state;
+    Display_fillScreen(ST7735_BLACK);
+    Display_setCursor(0, 0);
+    Display_println("Select Difficulty:");
+    int16_t y = Display_getCursorY();
+    uint32_t last_difficulty = adc_read() / (ADC_NUM_CODES / MAX_DIFFICULTY) + 1;
+    char buf[100];
+    sprintf(buf, "%d", last_difficulty);
+    Display_println(buf);
+    Display_setCursor(0, y);
+    while (1)
+    {
+        uint8_t buttons = get_button_input();
+        if (buttons != last_button_state)
+        {
+            if (buttons & GREEN_FLAG)
+            {
+                *difficulty = last_difficulty;
+                return buttons;
+            }
+            last_button_state = buttons;
+        }
+        uint32_t adc = adc_read();
+        if (adc / (ADC_NUM_CODES / MAX_DIFFICULTY) + 1 != last_difficulty)
+        {
+            Display_setTextColor(ST7735_BLACK);
+            Display_println(buf);
+            Display_setTextColor(ST7735_WHITE);
+            Display_setCursor(0, y);
+            last_difficulty = adc / (ADC_NUM_CODES / MAX_DIFFICULTY) + 1;
+            sprintf(buf, "%d", last_difficulty);
+            Display_println(buf);
+            Display_setCursor(0, y);
+        }
+    }
 }
 
 Vector* init_level_one(uint32_t* num_bricks)
@@ -470,26 +505,27 @@ bool check_collision(Vector ball, Vector object, uint32_t width, uint32_t height
     return false;
 }
 
-void ball_velocity_handle_collision(Vector* ball_velocity, uint8_t difficulty)
+uint8_t ball_randomize_time_to_update(uint8_t difficulty)
 {
     uint32_t rand;
     HAL_StatusTypeDef status = HAL_RNG_GenerateRandomNumber(hnrg_ptr, &rand);
     if (status == HAL_OK)
     {
-        ball_velocity->x = (difficulty + ((int32_t) (rand % 3)) - 1) * (ball_velocity->x / abs(ball_velocity->x)) * -1;
+        return difficulty + ((int32_t) (rand % 3)) - 1;
     }
-    status = HAL_RNG_GenerateRandomNumber(hnrg_ptr, &rand);
-    if (status == HAL_OK)
-    {
-        ball_velocity->y = (difficulty + ((int32_t) (rand % 3)) - 1) * (ball_velocity->y / abs(ball_velocity->y)) * -1;
-    }
+    return difficulty;
 }
 
 #define MS_PER_FRAME 20
 #define MS_PER_BALL_UPDATE 100
 #define NUM_LIVES 3
+#define LIFE_LOST_COOLDOWN 500
 
-uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uint8_t difficulty)
+#define RESULT_NONE 0
+#define RESULT_WIN 1
+#define RESULT_LOSE 2
+
+uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uint8_t difficulty, uint8_t* result)
 {
     uint32_t num_bricks;
     Vector* bricks = (*level_init)(&num_bricks);
@@ -498,10 +534,12 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
         return last_button_state;
     }
     Vector ball_position = (Vector) {.x = Display_width() / 2 - BALL_SIZE / 2, .y = Display_height() / 2 - BALL_SIZE / 2};
-    Vector ball_velocity = (Vector) {.x = difficulty, .y = difficulty};
+    Vector last_ball_position = ball_position;
+    Vector ball_velocity = (Vector) {.x = difficulty, .y = difficulty}; // the magnitude is ms per pixel, so if difficulty = 5 it takes 5 ms (or game ticks) to move one pixel
     int32_t paddle_position = Display_width() / 2 - PADDLE_WIDTH / 2;
     uint32_t last_clock = game_clock;
-    uint32_t last_ball_clock = game_clock;
+    uint32_t x_ball_clock = game_clock;
+    uint32_t y_ball_clock = game_clock;
     uint8_t lives = NUM_LIVES;
     Display_fillScreen(ST7735_BLACK);
     for (uint32_t i = 0; i < num_bricks; i++)
@@ -514,6 +552,14 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
     start_timer();
     while (1)
     {
+        if (quit)
+        {
+            free(bricks);
+            update_leds(0);
+            stop_timer();
+            *result = RESULT_NONE;
+            return get_button_input();
+        }
         if (last_clock / MS_PER_FRAME != game_clock / MS_PER_FRAME)
         {
             last_clock = game_clock;
@@ -526,70 +572,117 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
                 Display_fillRect(paddle_position, Display_height() - PADDLE_HEIGHT, PADDLE_WIDTH, PADDLE_HEIGHT, ST7735_WHITE);
             }
 
-            if (last_ball_clock / MS_PER_BALL_UPDATE != last_clock / MS_PER_BALL_UPDATE)
+            if (last_ball_position.x != ball_position.x || last_ball_position.y != ball_position.y)
             {
-                Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_BLACK);
-                ball_position.x += ball_velocity.x;
-                ball_position.y += ball_velocity.y;
+                Display_fillRect(last_ball_position.x, last_ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_BLACK);
+                last_ball_position = ball_position;
+                Display_fillRect(last_ball_position.x, last_ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_WHITE);
+            }
+        }
 
-                if (ball_position.x < 0 || ball_position.x + BALL_SIZE >= Display_width())
-                {
-                    if (ball_position.x < 0)
-                    {
-                        ball_position.x = 0;
-                    }
-                    else
-                    {
-                        ball_position.x = Display_width() - BALL_SIZE - 1;
-                    }
-                    ball_velocity.x *= -1;
-                }
-                if (ball_position.y < 0 || ball_position.y + BALL_SIZE >= Display_height())
-                {
-                    if (ball_position.y < 0)
-                    {
-                        ball_position.y = 0;
-                    }
-                    else
-                    {
-                        ball_position.y = Display_height() - BALL_SIZE - 1;
-                        lives--;
-                        update_leds(lives);
-                        if (lives == 0)
-                        {
-                            stop_timer();
-                            return get_button_input();
-                        }
-                    }
-                    ball_velocity.y *= -1;
-                }
+        if (y_ball_clock / abs(ball_velocity.y) != game_clock / abs(ball_velocity.y))
+        {
+            y_ball_clock = game_clock;
+            ball_position.y += ball_velocity.y / abs(ball_velocity.y);
 
-                for (int i = 0; i < num_bricks; i++)
+            if (ball_position.y < 0 || ball_position.y + BALL_SIZE >= Display_height())
+            {
+                if (ball_position.y < 0)
                 {
-                    if (check_collision(ball_position, bricks[i], BRICK_WIDTH, BRICK_HEIGHT))
+                    ball_position.y = 0;
+                }
+                else
+                {
+                    ball_position.y = Display_height() - BALL_SIZE - 1;
+                    lives--;
+                    update_leds(lives);
+                    if (lives == 0)
                     {
-                        Display_fillRect(bricks[i].x, bricks[i].y, BRICK_WIDTH, BRICK_HEIGHT, ST7735_BLACK);
-                        for (int j = i; j < num_bricks - 1; j++)
-                        {
-                            bricks[j] = bricks[j + 1];
-                        }
-                        num_bricks--;
-                        if (num_bricks == 0)
-                        {
-                            stop_timer();
-                            update_leds(0);
-                            return get_button_input();
-                        }
-                        ball_velocity_handle_collision(&ball_velocity, difficulty);
+                        free(bricks);
+                        stop_timer();
+                        *result = RESULT_LOSE;
+                        return get_button_input();
                     }
+
+                    last_clock = game_clock;
+                    while (last_clock / LIFE_LOST_COOLDOWN == game_clock / LIFE_LOST_COOLDOWN) {}
+                    Display_fillRect(last_ball_position.x, last_ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_BLACK);
+                    ball_position = (Vector) {.x = Display_width() / 2 - BALL_SIZE / 2, .y = Display_height() / 2 - BALL_SIZE / 2};
+                    last_ball_position = ball_position;
+                    Display_fillRect(last_ball_position.x, last_ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_WHITE);
+                    last_clock = game_clock;
+                    x_ball_clock = last_clock;
+                    y_ball_clock = last_clock;
+                    continue;
                 }
-                if (check_collision(ball_position, (Vector) {.x = paddle_position, .y = Display_height() - PADDLE_HEIGHT}, PADDLE_WIDTH, PADDLE_HEIGHT))
+                ball_velocity.y = ball_randomize_time_to_update(difficulty) * -1 * ball_velocity.y / abs(ball_velocity.y);
+            }
+            for (int i = 0; i < num_bricks; i++)
+            {
+                if (check_collision(ball_position, bricks[i], BRICK_WIDTH, BRICK_HEIGHT))
                 {
-                    ball_velocity_handle_collision(&ball_velocity, difficulty);
-                    Display_fillRect(paddle_position, Display_height() - PADDLE_HEIGHT, PADDLE_WIDTH, PADDLE_HEIGHT, ST7735_WHITE);
+                    Display_fillRect(bricks[i].x, bricks[i].y, BRICK_WIDTH, BRICK_HEIGHT, ST7735_BLACK);
+                    for (int j = i; j < num_bricks - 1; j++)
+                    {
+                        bricks[j] = bricks[j + 1];
+                    }
+                    num_bricks--;
+                    if (num_bricks == 0)
+                    {
+                        free(bricks);
+                        stop_timer();
+                        update_leds(0);
+                        *result = RESULT_WIN;
+                        return get_button_input();
+                    }
+                    ball_velocity.y = ball_randomize_time_to_update(difficulty) * -1 * ball_velocity.y / abs(ball_velocity.y);
                 }
-                Display_fillRect(ball_position.x, ball_position.y, BALL_SIZE, BALL_SIZE, ST7735_WHITE);
-                last_ball_clock = last_clock;
+            }
+            if (check_collision(ball_position, (Vector) {.x = paddle_position, .y = Display_height() - PADDLE_HEIGHT}, PADDLE_WIDTH, PADDLE_HEIGHT))
+            {
+                ball_velocity.y = ball_randomize_time_to_update(difficulty) * -1 * ball_velocity.y / abs(ball_velocity.y);
+            }
+        }
+        if (x_ball_clock / abs(ball_velocity.x) != game_clock / abs(ball_velocity.x))
+        {
+            x_ball_clock = game_clock;
+            ball_position.x += ball_velocity.x / abs(ball_velocity.x);
+
+            if (ball_position.x < 0 || ball_position.x + BALL_SIZE >= Display_width())
+            {
+                if (ball_position.x < 0)
+                {
+                    ball_position.x = 0;
+                }
+                else
+                {
+                    ball_position.x = Display_width() - BALL_SIZE - 1;
+                }
+                ball_velocity.x = ball_randomize_time_to_update(difficulty) * -1 * ball_velocity.x / abs(ball_velocity.x);
+            }
+
+            for (int i = 0; i < num_bricks; i++)
+            {
+                if (check_collision(ball_position, bricks[i], BRICK_WIDTH, BRICK_HEIGHT))
+                {
+                    Display_fillRect(bricks[i].x, bricks[i].y, BRICK_WIDTH, BRICK_HEIGHT, ST7735_BLACK);
+                    for (int j = i; j < num_bricks - 1; j++)
+                    {
+                        bricks[j] = bricks[j + 1];
+                    }
+                    num_bricks--;
+                    if (num_bricks == 0)
+                    {
+                        stop_timer();
+                        update_leds(0);
+                        return get_button_input();
+                    }
+                    ball_velocity.x = ball_randomize_time_to_update(difficulty) * -1 * ball_velocity.x / abs(ball_velocity.x);
+                }
+            }
+            if (check_collision(ball_position, (Vector) {.x = paddle_position, .y = Display_height() - PADDLE_HEIGHT}, PADDLE_WIDTH, PADDLE_HEIGHT))
+            {
+                ball_velocity.x = ball_randomize_time_to_update(difficulty) * -1 * ball_velocity.x / abs(ball_velocity.x);
             }
         }
     }
@@ -600,7 +693,7 @@ uint8_t do_play(uint8_t last_button_state, Vector* (*level_init)(uint32_t*), uin
 #define SELECTION_PLAY 2
 #define NUM_SELECTIONS 3
 
-void print_home(uint8_t current_selection, uint8_t level, uint8_t difficulty)
+void print_home(uint8_t current_selection, uint8_t level, uint8_t difficulty, uint8_t result)
 {
     Display_fillScreen(ST7735_BLACK);
     Display_setCursor(0, 0);
@@ -634,6 +727,22 @@ void print_home(uint8_t current_selection, uint8_t level, uint8_t difficulty)
     {
         Display_println("Play");
     }
+
+    switch (result)
+    {
+        case RESULT_LOSE:
+        {
+            Display_println("Last Game:")
+            Display_println("Debilitating Defeat");
+            break;
+        }
+        case RESULT_WIN:
+        {
+            Display_println("Last Game:")
+            Display_println("Glorious Victory");
+            break;
+        }
+    }
 }
 
 void game_execute(void)
@@ -642,8 +751,9 @@ void game_execute(void)
     uint8_t current_selection = 0;
     uint8_t level = 1;
     Vector* (*level_init)(uint32_t*) = init_level_one;
-    uint8_t difficulty = 2;
-    print_home(current_selection, level, difficulty);
+    uint8_t difficulty = 50;
+    uint8_t result = RESULT_NONE;
+    print_home(current_selection, level, difficulty, result);
     while (1)
     {
         uint8_t button_state = get_button_input();
@@ -656,19 +766,20 @@ void game_execute(void)
                     case SELECTION_LEVEL_SELECT:
                     {
                         last_button_state = do_level_select(button_state, &level_init, &level);
-                        print_home(current_selection, level, difficulty);
+                        print_home(current_selection, level, difficulty, result);
                         break;
                     }
                     case SELECTION_DIFFICULTY_SELECT:
                     {
                         last_button_state = do_difficulty_select(button_state, &difficulty);
-                        print_home(current_selection, level, difficulty);
+                        print_home(current_selection, level, difficulty, result);
                         break;
                     }
                     case SELECTION_PLAY:
                     {
-                        last_button_state = do_play(button_state, level_init, difficulty);
-                        print_home(current_selection, level, difficulty);
+                        quit = false;
+                        last_button_state = do_play(button_state, level_init, MAX_DIFFICULTY - difficulty + 2, &result);
+                        print_home(current_selection, level, difficulty, result);
                         break;
                     }
                 }
@@ -678,7 +789,7 @@ void game_execute(void)
                 if (current_selection < NUM_SELECTIONS - 1)
                 {
                     current_selection++;
-                    print_home(current_selection, level, difficulty);
+                    print_home(current_selection, level, difficulty, result);
                 }
                 last_button_state = button_state;
             }
@@ -687,7 +798,7 @@ void game_execute(void)
                 if (current_selection > 0)
                 {
                     current_selection--;
-                    print_home(current_selection, level, difficulty);
+                    print_home(current_selection, level, difficulty, result);
                 }
                 last_button_state = button_state;
             }
