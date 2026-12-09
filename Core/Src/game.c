@@ -210,7 +210,6 @@ uint32_t adc_read(void)
 // in ms
 volatile uint32_t game_clock = 0;
 
-volatile uint32_t adc_val = 0;
 volatile bool quit = false;
 RNG_HandleTypeDef* hrng_ptr;
 int16_t LINE_HEIGHT = 0;
